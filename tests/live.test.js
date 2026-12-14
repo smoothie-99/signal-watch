@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {normalize} from '../src/core/normalize.js';
+import {fetchReading} from '../server/liveAdapter.js';
+import {kstDate} from '../src/core/dateUtils.js';
+const raw={timezone:'Asia/Seoul',utc_offset_seconds:32400,current_units:{temperature_2m:'°C'},current:{time:'2026-12-14T14:00',temperature_2m:6.8}};
+const clock=()=>new Date('2026-12-14T05:07:00Z');
+test('normalize example and timestamps',()=>{const r=normalize(raw,clock());assert.equal(r.normalized_value,6.8);assert.equal(r.source_time,'2026-12-14T05:00:00.000Z');assert.equal(r.fetched_at,'2026-12-14T05:07:00.000Z');assert.equal(r.record_date,'2026-12-14');});
+test('KST midnight',()=>{assert.equal(kstDate(new Date('2026-12-14T14:59:59Z')),'2026-12-14');assert.equal(kstDate(new Date('2026-12-14T15:00:00Z')),'2026-12-15');});
+test('invalid source values and dates',()=>{for(const current of [{...raw.current,temperature_2m:null},{...raw.current,time:'2026-02-30T14:00'}])assert.throws(()=>normalize({...raw,current},clock()),{code:'schema_error'});});
+test('successful adapter',async()=>{const result=await fetchReading({clock,fetcher:async()=>new Response(JSON.stringify(raw))});assert.equal(result.reading.normalized_value,6.8);assert.deepEqual(result.status,{freshness:'fresh',error_code:'none'});});
+for(const [status,code] of [[401,'auth'],[403,'auth'],[429,'rate_limit'],[504,'timeout']])test('HTTP '+status,async()=>{const r=await fetchReading({fetcher:async()=>new Response('',{status})});assert.equal(r.status.error_code,code);assert.equal(r.reading,null);});
+test('offline',async()=>{const r=await fetchReading({fetcher:async()=>{throw new TypeError('network');}});assert.equal(r.status.error_code,'offline');});
+test('invalid JSON',async()=>{const r=await fetchReading({fetcher:async()=>new Response('invalid')});assert.equal(r.status.error_code,'schema_error');});
+test('timeout',async()=>{const r=await fetchReading({timeoutMs:5,fetcher:(_, {signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('abort')),{once:true}))});assert.equal(r.status.error_code,'timeout');});
