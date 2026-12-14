@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {handleReadings} from '../server/readingsService.js';
+import {createRepository} from '../server/readingRepository.js';
+const token='x'.repeat(32),env={CAPTURE_TOKEN:token};
+test('public read does not fetch upstream or write',async()=>{const r=await handleReadings('GET',null,env,{repositoryFactory:()=>({snapshot:async()=>({history:[]})}),live:()=>{throw new Error('unexpected');}});assert.equal(r.code,200);});
+test('unauthorized capture rejected before DB access',async()=>{const r=await handleReadings('POST','wrong',env,{repositoryFactory:()=>{throw new Error('unexpected');}});assert.equal(r.code,403);});
+test('capture saves and returns stored snapshot',async()=>{let saved;const r=await handleReadings('POST',token,env,{repositoryFactory:()=>({save:async(v)=>{saved=v;},snapshot:async()=>({reading:saved})}),live:async()=>({reading:{normalized_value:6.8},raw_response:{}})});assert.equal(r.code,200);assert.equal(r.body.reading.normalized_value,6.8);});
+test('failure updates only status',async()=>{let code;const r=await handleReadings('POST',token,env,{repositoryFactory:()=>({fail:async(c)=>{code=c;},snapshot:async()=>({reading:{normalized_value:6.8}})}),live:async()=>({reading:null,status:{error_code:'timeout'}})});assert.equal(code,'timeout');assert.equal(r.code,503);assert.equal(r.body.reading.normalized_value,6.8);});
+test('storage error does not expose details',async()=>{const r=await handleReadings('GET',null,env,{repositoryFactory:()=>{throw new Error('private');}});assert.deepEqual(r,{code:503,body:{error:'storage_unavailable'}});});
+test('secret key sent only in apikey header',async()=>{const repo=createRepository({SUPABASE_URL:'https://example.supabase.co',SUPABASE_SECRET_KEY:'sb_secret_example'},async(url,options)=>{assert.equal(options.headers.apikey,'sb_secret_example');assert.equal(options.headers.Authorization,undefined);return new Response('[]');});await repo.snapshot();});
