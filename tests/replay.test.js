@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {replay,resetReplay} from '../src/core/replay.js';
+import {compareRows} from '../src/core/validate.js';
+const f=name=>JSON.parse(readFileSync(new URL('../fixtures/aleph-t04/fixtures/'+name+'.json',import.meta.url),'utf8'));
+const run=(s,name)=>replay(s,f(name));
+const baseline=()=>run(run(resetReplay(),'normal-d1-a'),'normal-d1-b');
+test('same day 3 runs retain one row and original ID',()=>{const a=run(resetReplay(),'normal-d1-a');const b=run(run(a,'normal-d1-b'),'normal-d1-b');assert.equal(b.daily_readings.length,1);assert.equal(b.daily_readings[0].record_id,a.daily_readings[0].record_id);assert.equal(b.current_reading.normalized_value,105);assert.equal(a.current_reading.normalized_value,100);});
+test('next date and comparison',()=>{const s=run(baseline(),'normal-d2');assert.equal(s.daily_readings.length,2);assert.equal(s.last_delta,15);assert.equal(s.last_comparison.direction,'increase');assert.equal(s.last_comparison.unit,'pt');});
+for(const name of ['timeout','auth-401','rate-429','offline','schema-break'])test('fixture '+name,()=>{const before=baseline(),fixture=f(name),after=replay(before,fixture);assert.deepEqual(after.daily_readings,before.daily_readings);assert.deepEqual(after.current_reading,before.current_reading);assert.equal(after.status.freshness,fixture.expected.freshness);assert.equal(after.status.error_code,fixture.expected.error_code);assert.equal(after.daily_readings.length,fixture.expected.row_count);assert.equal(after.current_reading.normalized_value,fixture.expected.stored_value);if(name==='rate-429')assert.equal(after.last_run.retry_after_seconds,60);const recovered=run(after,'recover-d2');assert.deepEqual(recovered.status,{freshness:'fresh',error_code:'none'});assert.equal(recovered.daily_readings.length,2);assert.equal(recovered.daily_readings[1].record_date,'2026-08-25');assert.equal(recovered.last_delta,15);});
+test('reset is isolated and leaves previous state untouched',()=>{const s=baseline();assert.equal(resetReplay().daily_readings.length,0);assert.equal(s.daily_readings.length,1);});
+test('comparison handles decrease, unchanged and mismatched units',()=>{const a={record_date:'2026-08-24',normalized_value:105,unit:'pt'},b={record_date:'2026-08-25',normalized_value:100,unit:'pt'};assert.equal(compareRows([a,b]).signed,-5);assert.equal(compareRows([a,{...b,normalized_value:105}]).direction,'unchanged');assert.equal(compareRows([a,{...b,unit:'°C'}]).state,'unit_mismatch');});
