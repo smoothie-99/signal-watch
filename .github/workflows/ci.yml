@@ -1,0 +1,35 @@
+name: SignalWatch CI
+on:
+  push:
+    branches: [main, feat/dashboard-init]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --test tests/*.test.js
+      - run: npm run verify:assets
+      - run: npm run build
+      - run: npm audit --audit-level=high
+      - name: Check tracked environment files
+        run: |
+          test "$(git ls-files '.env*')" = ".env.example"
+      - name: Check browser bundle
+        run: |
+          if grep -RIlE 'sb_secret_|SUPABASE_SECRET_KEY|SUPABASE_SERVICE_ROLE_KEY|CAPTURE_TOKEN' dist/; then
+            echo "Unexpected server credential marker in client bundle"
+            exit 1
+          fi
